@@ -32,4 +32,3 @@ This project was built collaboratively with AI. I shaped the idea, visual direct
 ```bash
 python3 -m http.server 8080
 ```
-```
