@@ -1,5 +1,5 @@
 const canvas = document.getElementById("eyeCanvas");
-const ctx = canvas.getContext("2d");
+const ctx = canvas ? canvas.getContext("2d") : null;
 const soundToggle = document.getElementById("soundToggle");
 const authModal = document.getElementById("authModal");
 const slotInputsEl = document.getElementById("slotInputs");
@@ -54,6 +54,7 @@ const st = {
   hoverHandle: false,
   clickBoost: 0,
 
+  m4CloseTimer: null,
   m4Pending: false,
   m4PendingUntil: 0,
   m4Active: false,
@@ -73,7 +74,8 @@ const st = {
   bloodAcc: 0,
   sobAcc: 0,
   crackFlash: 0,
-  lastCrack: -1
+  lastCrack: -1,
+  lastFrameNow: 0
 };
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -83,8 +85,9 @@ const hash2 = (a, b) => {
 };
 
 function resize() {
-  st.w = innerWidth;
-  st.h = innerHeight;
+  st.w = Math.max(1, innerWidth);
+  st.h = Math.max(1, innerHeight);
+  if (!canvas) return;
   canvas.width = st.w;
   canvas.height = st.h;
 }
@@ -138,6 +141,7 @@ const sfx = {
   init() {
     if (this.ctx) return;
     const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
     this.ctx = new AC();
     this.noise = this.makeNoise();
 
@@ -239,10 +243,11 @@ const sfx = {
 
   toggle() {
     this.init();
+    if (!this.ctx) return;
     if (this.ctx.state === "suspended") this.ctx.resume();
     this.on = !this.on;
     this.master.gain.setTargetAtTime(this.on ? 0.5 : 0, this.ctx.currentTime, 0.06);
-    soundToggle.textContent = this.on ? "Sound: ON" : "Sound: OFF";
+    if (soundToggle) soundToggle.textContent = this.on ? "Sound: ON" : "Sound: OFF";
   },
 
   clearAuthTension(fade = 0.08) {
@@ -271,6 +276,9 @@ const sfx = {
     if (lvl === 0) {
       this.dGain.gain.setTargetAtTime(0.45, t, 0.35);
       this.dFilter.frequency.setTargetAtTime(480, t, 0.35);
+      this.pFilter.type = "lowpass";
+      this.pFilter.frequency.setTargetAtTime(420, t, 0.25);
+      this.pFilter.Q.setTargetAtTime(1.6, t, 0.25);
       this.pGain.gain.setTargetAtTime(0, t, 0.25);
       this.shriekGain.gain.setTargetAtTime(0, t, 0.2);
       this.nGain.gain.setTargetAtTime(0, t, 0.25);
@@ -279,6 +287,7 @@ const sfx = {
       this.dFilter.frequency.setTargetAtTime(620, t, 0.15);
       this.pFilter.type = "lowpass";
       this.pFilter.frequency.setTargetAtTime(460, t, 0.15);
+      this.pFilter.Q.setTargetAtTime(1.6, t, 0.15);
       this.pGain.gain.setTargetAtTime(0.14, t, 0.15);
       this.shriekGain.gain.setTargetAtTime(0, t, 0.15);
       this.nGain.gain.setTargetAtTime(0.02, t, 0.2);
@@ -418,6 +427,8 @@ const sfx = {
     const now = this.ctx.currentTime;
     if (lvl === 0 && authTension > 0) {
       const hb = (st.hoverReady ? 0.25 : 0) + (st.hoverHandle ? 0.18 : 0);
+      this.dGain.gain.setTargetAtTime(0.18, now, 0.08);
+      this.nGain.gain.setTargetAtTime(0.02, now, 0.08);
       this.pGain.gain.setTargetAtTime(clamp(authTension * 0.56 + hb, 0, 0.88), now, 0.04);
       this.shriekGain.gain.setTargetAtTime(clamp(authTension * 0.32 + hb * 0.6, 0, 0.58), now, 0.04);
       this.shriek.frequency.setTargetAtTime(1450 + authTension * 1350 + Math.sin(tSec * 36) * 340, now, 0.03);
@@ -458,25 +469,92 @@ const sfx = {
   }
 };
 
-soundToggle.textContent = "Sound: ON";
+if (soundToggle) soundToggle.textContent = "Sound: ON";
 
 function wakeAudio() {
   if (!sfx.ctx) {
     sfx.init();
-    soundToggle.textContent = sfx.on ? "Sound: ON" : "Sound: OFF";
+    if (!sfx.ctx) return;
+    if (soundToggle) soundToggle.textContent = sfx.on ? "Sound: ON" : "Sound: OFF";
     if (sfx.on) sfx.setLevel(st.panic);
   } else if (sfx.ctx.state === "suspended" && sfx.on) {
     sfx.ctx.resume();
   }
 }
 
+function resetModeState(keepAuth = false) {
+  if (st.m4CloseTimer) {
+    clearTimeout(st.m4CloseTimer);
+    st.m4CloseTimer = null;
+  }
+
+  st.focusing = false;
+  st.blinking = false;
+  st.holdingSpace = false;
+  st.taps = [];
+  st.panicTimer = 0;
+  st.pLookX = 0;
+  st.pLookY = 0;
+  st.shakeX = 0;
+  st.shakeY = 0;
+  st.screamed = false;
+  st.strobe = 1;
+
+  st.m4Pending = false;
+  st.m4PendingUntil = 0;
+  st.m4Active = false;
+  st.m4Start = 0;
+  st.m4Fade = 1;
+  st.m4Pulse = 0;
+  st.m4Crimson = 0;
+  st.m4Intro = false;
+  st.m4TextAlpha = 0;
+  st.m4GhostEye = 0;
+  st.m4IntroT = 0;
+  st.m4Screamed = false;
+  st.hbAcc = 0;
+  st.breathAcc = 0;
+  st.bloodAcc = 0;
+  st.sobAcc = 0;
+  st.crackFlash = 0;
+  st.lastCrack = -1;
+
+  st.typeBoost = 0;
+  st.clickBoost = 0;
+  st.hoverReady = false;
+  st.hoverHandle = false;
+
+  if (!keepAuth) {
+    st.authOpen = false;
+    st.matched = 0;
+    st.typed = 0;
+    st.handleOk = false;
+    if (authModal) {
+      authModal.classList.add("hidden");
+      authModal.classList.remove("crack", "complete", "denied");
+    }
+  }
+
+  sfx.lastLvl = -1;
+  sfx.lastTyped = -1;
+  if (sfx.on && sfx.ctx) {
+    sfx.clearAuthTension(0.06);
+    sfx.setLevel(0);
+  }
+}
+
 function checkSlots(fire = true) {
+  if (!slotInputsEl) return;
   let matched = 0;
   let typed = 0;
   let okAll = true;
 
   for (let i = 0; i < CFG.slots; i++) {
     const inp = slotInputsEl.children[i];
+    if (!inp) {
+      okAll = false;
+      continue;
+    }
     const raw = inp.value || "";
     if (raw) typed++;
     const ch = raw.toLowerCase();
@@ -489,8 +567,8 @@ function checkSlots(fire = true) {
   st.matched = matched;
   st.typed = typed;
   st.handleOk = okAll;
-  authModal.classList.toggle("complete", okAll);
-  readyBtn.classList.toggle("locked", !okAll);
+  if (authModal) authModal.classList.toggle("complete", okAll);
+  if (readyBtn) readyBtn.classList.toggle("locked", !okAll);
 
   if (fire && typed !== sfx.lastTyped) {
     wakeAudio();
@@ -507,6 +585,8 @@ function checkSlots(fire = true) {
 }
 
 function buildSlots() {
+  if (!slotInputsEl) return;
+  slotInputsEl.innerHTML = "";
   for (let i = 0; i < CFG.slots; i++) {
     const inp = document.createElement("input");
     inp.type = "text";
@@ -528,13 +608,14 @@ function buildSlots() {
       st.hoverHandle = false;
     });
     inp.addEventListener("input", (e) => {
+      if (e.target.value.length > 1) e.target.value = e.target.value.slice(-1);
       wakeAudio();
       checkSlots(true);
-      if (e.target.value && i < CFG.slots - 1) slotInputsEl.children[i + 1].focus();
+      if (e.target.value && i < CFG.slots - 1) slotInputsEl.children[i + 1]?.focus();
     });
     inp.addEventListener("keydown", (e) => {
       wakeAudio();
-      if (e.key === "Backspace" && !e.target.value && i > 0) slotInputsEl.children[i - 1].focus();
+      if (e.key === "Backspace" && !e.target.value && i > 0) slotInputsEl.children[i - 1]?.focus();
       if (e.key === "Enter") {
         e.preventDefault();
         startMode4();
@@ -545,78 +626,94 @@ function buildSlots() {
 }
 
 function openAuth() {
-  if (st.m4Active || st.m4Pending) return;
+  resetModeState(true);
+  st.panic = 0;
+  st.nightmareStart = 0;
   wakeAudio();
   st.authOpen = true;
   st.matched = 0;
   st.typed = 0;
   st.typeBoost = 0.65;
-  sfx.lastTyped = -1;
   st.handleOk = false;
-  st.hoverReady = false;
-  st.hoverHandle = false;
   st.clickBoost = 0;
-  authModal.classList.remove("hidden", "crack", "complete", "denied");
-  readyBtn.classList.add("locked");
-  for (const el of slotInputsEl.children) {
-    el.value = "";
-    el.classList.remove("matched");
+  if (authModal) authModal.classList.remove("hidden", "crack", "complete", "denied");
+  if (readyBtn) readyBtn.classList.add("locked");
+  if (slotInputsEl) {
+    for (const el of slotInputsEl.children) {
+      el.disabled = false;
+      el.readOnly = false;
+      el.value = "";
+      el.classList.remove("matched");
+    }
+    slotInputsEl.children[0]?.focus();
   }
-  slotInputsEl.children[0].focus();
 }
 
 function closeAuth() {
-  st.authOpen = false;
-  st.hoverReady = false;
-  st.hoverHandle = false;
-  st.typed = 0;
-  st.matched = 0;
-  st.typeBoost = 0;
-  st.clickBoost = 0;
-  st.handleOk = false;
-  authModal.classList.add("hidden");
-  authModal.classList.remove("crack", "complete", "denied");
-  sfx.clearAuthTension(0.08);
-  if (sfx.on && st.panic === 0) sfx.setLevel(0);
+  resetModeState(false);
 }
 
 function startMode4() {
+  if (st.m4Active || st.m4Pending) return;
   checkSlots(false);
   if (!st.handleOk) {
-    authModal.classList.remove("denied");
-    void authModal.offsetWidth;
-    authModal.classList.add("denied");
-    const bad = Array.from(slotInputsEl.children).find((el, idx) => (el.value || "").toLowerCase() !== CFG.target[idx]);
+    if (authModal) {
+      authModal.classList.remove("denied");
+      void authModal.offsetWidth;
+      authModal.classList.add("denied");
+    }
+    const bad = slotInputsEl
+      ? Array.from(slotInputsEl.children).find((el, idx) => (el.value || "").toLowerCase() !== CFG.target[idx])
+      : null;
     if (bad) bad.focus();
     return;
   }
   wakeAudio();
+  if (st.m4CloseTimer) clearTimeout(st.m4CloseTimer);
+  st.holdingSpace = false;
+  st.taps = [];
+  st.nightmareStart = 0;
   st.hoverReady = false;
   st.hoverHandle = false;
   st.clickBoost = 1;
-  authModal.classList.add("crack");
+  if (authModal) authModal.classList.add("crack");
   st.m4Pending = true;
   st.m4PendingUntil = performance.now() + 1850;
   sfx.mute(0.18);
-  setTimeout(closeAuth, 620);
+  st.m4CloseTimer = setTimeout(() => {
+    st.m4CloseTimer = null;
+    st.authOpen = false;
+    st.matched = 0;
+    st.typed = 0;
+    st.handleOk = false;
+    if (authModal) {
+      authModal.classList.add("hidden");
+      authModal.classList.remove("crack", "complete", "denied");
+    }
+  }, 620);
 }
 
-readyBtn.addEventListener("mouseenter", () => {
-  st.hoverReady = true;
-  wakeAudio();
-  sfx.hoverScare(false);
-});
-readyBtn.addEventListener("mouseleave", () => {
-  st.hoverReady = false;
-});
-readyBtn.addEventListener("click", (e) => {
-  e.stopPropagation();
-  startMode4();
-});
-soundToggle.addEventListener("click", (e) => {
-  e.stopPropagation();
-  sfx.toggle();
-});
+if (readyBtn) {
+  readyBtn.addEventListener("mouseenter", () => {
+    st.hoverReady = true;
+    wakeAudio();
+    sfx.hoverScare(false);
+  });
+  readyBtn.addEventListener("mouseleave", () => {
+    st.hoverReady = false;
+  });
+  readyBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    startMode4();
+  });
+}
+
+if (soundToggle) {
+  soundToggle.addEventListener("click", (e) => {
+    e.stopPropagation();
+    sfx.toggle();
+  });
+}
 
 addEventListener("resize", resize);
 addEventListener("mousemove", (e) => {
@@ -673,6 +770,7 @@ addEventListener("keydown", (e) => {
 addEventListener("keyup", (e) => {
   if (e.code !== "Space") return;
   st.holdingSpace = false;
+  if (st.authOpen || st.m4Active || st.m4Pending) return;
   if (st.panic === 2) st.panic = 1;
 });
 
@@ -691,6 +789,7 @@ const PIXEL_FONT = {
 };
 
 function drawWeepingEye(cx0, cy0, alpha, tSec, introT) {
+  if (!ctx) return;
   const rx = Math.min(st.w * 0.27, 290);
   const ry = rx * 0.43;
   const step = 5;
@@ -761,6 +860,7 @@ function drawWeepingEye(cx0, cy0, alpha, tSec, introT) {
 }
 
 function drawPixelWord(text, cx, cy, alpha, tSec) {
+  if (!ctx) return;
   const u = clamp(Math.round(st.w / 225), 3, 6);
   const gap = Math.max(2, Math.round(u * 1.15));
   const totalW = text.length * 5 * u + (text.length - 1) * gap;
@@ -785,6 +885,9 @@ function drawPixelWord(text, cx, cy, alpha, tSec) {
 }
 
 function update(tSec, now) {
+  const dt = st.lastFrameNow ? clamp((now - st.lastFrameNow) / 1000, 0.004, 0.05) : 0.016;
+  st.lastFrameNow = now;
+
   const cx = st.w / 2;
   const cy = st.h / 2;
   const rx = Math.min(st.w * 0.34, 360);
@@ -817,13 +920,13 @@ function update(tSec, now) {
     m4Elapsed = (now - st.m4Start) / 1000;
     if (m4Elapsed < st.m4MainSec) {
       act = actOf(m4Elapsed);
-      st.hbAcc += 0.016;
+      st.hbAcc += dt;
       if (act < 5 && st.hbAcc >= (act === 1 ? 0.78 : act === 2 ? 0.56 : 0.42)) {
         st.hbAcc = 0;
         sfx.heartbeat(0.45 + act * 0.12);
       }
       if (act >= 2 && act < 5) {
-        st.breathAcc += 0.016;
+        st.breathAcc += dt;
         if (st.breathAcc >= 1.2) {
           st.breathAcc = 0;
           sfx.breath(act === 2 ? 0.55 : 0.85);
@@ -831,7 +934,7 @@ function update(tSec, now) {
       }
       if (act === 3) {
         blood = clamp((m4Elapsed - 12) / 5.5, 0.15, 0.85);
-        st.bloodAcc += 0.016;
+        st.bloodAcc += dt;
         if (st.bloodAcc >= 0.42) {
           st.bloodAcc = 0;
           sfx.bloodTick(0.75 + blood * 0.35);
@@ -845,7 +948,7 @@ function update(tSec, now) {
           st.crackFlash = 1;
           sfx.crack(crackStage);
         }
-        st.bloodAcc += 0.016;
+        st.bloodAcc += dt;
         if (st.bloodAcc >= 0.28) {
           st.bloodAcc = 0;
           sfx.bloodTick(1.05);
@@ -875,7 +978,7 @@ function update(tSec, now) {
         const p = Math.sin(((iT - 3) / 3.5) * Math.PI);
         const r = Math.random();
         st.m4GhostEye = clamp(p * 1.15 * (r < 0.24 ? 0 : r < 0.48 ? 0.32 : 1), 0, 0.98);
-        st.sobAcc += 0.016;
+        st.sobAcc += dt;
         if (st.sobAcc >= 1.05 && st.m4GhostEye > 0.2) {
           st.sobAcc = 0;
           sfx.sob(0.75);
@@ -883,14 +986,10 @@ function update(tSec, now) {
       } else if (iT >= 6.5 && iT < 10.5) st.m4TextAlpha = clamp((iT - 6.5) / 1.1, 0, 1);
       else if (iT >= 10.5) st.m4TextAlpha = clamp(1 - (iT - 10.5) / 4, 0, 1);
     } else {
-      st.m4Active = false;
-      st.m4Intro = false;
+      resetModeState(false);
       st.panic = 0;
-      st.m4Fade = 1;
-      st.lastCrack = -1;
-      st.lookX = st.lookY = st.pLookX = st.pLookY = st.shakeX = st.shakeY = 0;
+      st.lookX = st.lookY = 0;
       st.nightmareStart = now;
-      sfx.setLevel(0);
     }
   } else if (st.panic === 3) {
     elapsed = (now - st.nightmareStart) / 1000;
@@ -905,6 +1004,7 @@ function update(tSec, now) {
       black = true;
       sfx.mute(0.02);
     } else if (elapsed >= end) {
+      resetModeState(false);
       st.panic = 0;
       st.nightmareStart = now;
       elapsed = 0;
@@ -930,7 +1030,7 @@ function update(tSec, now) {
   st.panicVis += (targetVis - st.panicVis) * 0.14;
   st.focus += ((st.focusing ? 1 : 0) - st.focus) * 0.14;
 
-  st.panicTimer -= 0.016;
+  st.panicTimer -= dt;
   if (!black && st.panicTimer <= 0) {
     if (st.authOpen && (st.hoverReady || st.typeBoost > 0.15)) {
       st.panicTimer = 0.055;
@@ -954,15 +1054,16 @@ function update(tSec, now) {
     }
   }
 
+  const hasInputActivity = st.authOpen && (st.hoverReady || st.typeBoost > 0.12 || st.typed > 0);
   const rxNorm = (st.mx - cx) / (st.w * 0.42);
   const ryNorm = (st.my - cy) / (st.h * 0.42);
   const len = Math.hypot(rxNorm, ryNorm) || 1;
   const nx = len > 1 ? rxNorm / len : rxNorm;
   const ny = len > 1 ? ryNorm / len : ryNorm;
-  const mix = st.panic === 0 ? (st.authOpen && (st.hoverReady || st.typeBoost > 0.15) ? 0.85 : 0) : st.panic === 1 ? 0 : st.panic === 4 ? (act === 5 ? 0.96 : 0.9) : 0.85;
+  const mix = st.panic === 0 ? (hasInputActivity ? 0.85 : 0) : st.panic === 1 ? 0 : st.panic === 4 ? (act === 5 ? 0.96 : 0.9) : 0.85;
 
   const jAmp = st.panic === 0 ? st.focus * 1.4 + authTension * 22 : st.panic === 1 ? 3.2 : st.panic === 2 ? 10 : st.panic === 4 ? [0, 2, 9, 16, 22, 36][act] : scream ? 26 : 9 + stage * 6;
-  const spd = st.panic === 0 ? (st.authOpen && (st.hoverReady || st.typeBoost > 0.15) ? 0.62 : 0.11 + st.focus * 0.2) : st.panic === 1 ? 0.18 : act === 5 ? 0.9 : 0.35 + st.panicVis * 0.25;
+  const spd = st.panic === 0 ? (hasInputActivity ? 0.62 : 0.11 + st.focus * 0.2) : st.panic === 1 ? 0.18 : act === 5 ? 0.9 : 0.35 + st.panicVis * 0.25;
   st.lookX += (nx * rx * 0.24 * (1 - mix) + st.pLookX * mix - st.lookX) * spd + (Math.random() - 0.5) * jAmp * 0.3;
   st.lookY += (ny * ry * 0.22 * (1 - mix) + st.pLookY * mix - st.lookY) * spd + (Math.random() - 0.5) * jAmp * 0.3;
 
@@ -979,7 +1080,7 @@ function update(tSec, now) {
   } else if (st.blink > 0) st.blink = Math.max(0, st.blink - 0.09);
 
   const spinMult = st.panic === 0 ? (st.focusing ? 0.35 : 1) + authTension * 3.8 : st.panic === 1 ? 1.4 : st.panic === 2 ? 4.2 : st.panic === 4 ? (act === 5 ? 18 : 1.2 + act * 1.9) : 3.5 + stage * 1.9;
-  st.angle += CFG.spin * 0.016 * spinMult;
+  st.angle += CFG.spin * dt * spinMult;
 
   if (st.panic === 4 && act === 5) {
     const r = Math.random();
@@ -1123,6 +1224,11 @@ function dotAt(x, y, cx, cy, rx, ry, open, gOff, mul, tSec, stage, act, elapsed,
 function frame(now) {
   const tSec = now / 1000;
   const { stage, scream, black, calmFade, act, m4Elapsed, blood, crackStage, pulse, authTension } = update(tSec, now);
+
+  if (!ctx) {
+    requestAnimationFrame(frame);
+    return;
+  }
 
   ctx.fillStyle = CFG.bg;
   ctx.fillRect(0, 0, st.w, st.h);
