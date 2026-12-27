@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ASCII Eye</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="eyeCanvas"></canvas>
+
+  <div id="authModal" class="auth-modal hidden" role="dialog" aria-modal="true">
+    <div class="auth-pointer">&nbsp;MY NICKNAME</div>
+    <div class="auth-row">
+      <div id="slotInputs" class="slot-inputs"></div>
+      <button id="readyBtn" class="ready-btn" type="button" title="READY">READY</button>
+    </div>
+    <div class="auth-sub">ESC: close · Enter / READY: launch mode 4</div>
+  </div>
+
+  <div class="hint">
+    <span>Cursor: look · LMB: focus · RMB: blink · Space: panic (spam: nightmare) · X: login</span>
+    <button id="soundToggle" type="button">Sound: ON</button>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
